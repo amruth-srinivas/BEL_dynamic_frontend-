@@ -6,6 +6,7 @@ export default defineConfig({
   // base: '/belmes/', //For the development mode this code must be commented and not required , but should be uncommented in the depoyment mode becasue it is required
   plugins: [react()],
   server: {
+    port: 3002,
     // proxy: {
     //   '/api/v5': {
     //     target: 'http://172.18.7.91:7777',

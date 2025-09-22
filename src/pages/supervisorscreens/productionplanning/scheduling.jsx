@@ -726,6 +726,23 @@ const Scheduling = () => {
     fetchScheduleData();
   }, [fetchScheduleData]);
 
+  // // When the page is reloaded via the browser refresh, mimic the Refresh button behavior
+  // useEffect(() => {
+  //   try {
+  //     const navEntry = window.performance && window.performance.getEntriesByType
+  //       ? window.performance.getEntriesByType('navigation')[0]
+  //       : null;
+  //     const type = navEntry?.type || window.performance?.navigation?.type;
+  //     const isReload = type === 'reload' || type === 1;
+  //     if (isReload) {
+  //       handleRefresh();
+  //     }
+  //   } catch (e) {
+  //     // no-op if performance API unavailable
+  //   }
+  //   // eslint-disable-next-line react-hooks/exhaustive-deps
+  // }, []);
+
   // Update available components to use scheduleData directly
   const availableComponents = React.useMemo(() => {
     if (!scheduleData?.scheduled_operations) return [];
@@ -846,7 +863,7 @@ const Scheduling = () => {
   useEffect(() => {
     const fetchPartDescriptions = async () => {
       try {
-        const response = await fetch('http://172.18.7.89:8008/api/v1/planning/all_orders');
+        const response = await fetch('http://172.18.100.67:9827/api/v1/planning/all_orders');
         const data = await response.json();
         
         const descriptions = data.reduce((acc, order) => {
@@ -1229,14 +1246,14 @@ const Scheduling = () => {
                   )}
                 </TabPane>
                 
-                {/* <TabPane 
+                { <TabPane 
                   tab="Dynamic Scheduling Graph" 
                   key="dynamic-scheduling"
                 >
                   {activeScheduleTab === 'dynamic-scheduling' && (
                     <DynamicSchedulingGraph />
                   )}
-                </TabPane> */}
+                </TabPane> }
                 
                 {/* <TabPane 
                   tab="Machine Status" 

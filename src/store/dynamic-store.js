@@ -16,7 +16,7 @@ const useDynamicStore = create((set) => ({
 
   fetchPDCData: async () => {
     try {
-      const response = await axios.get('http://172.18.7.89:8008/api/v1/scheduling/part-production-pdc');
+      const response = await axios.get('http://172.18.100.67:9827/api/v1/scheduling/part-production-pdc');
       set({ pdcData: response.data });
       return response.data;
     } catch (error) {
@@ -32,7 +32,15 @@ const useDynamicStore = create((set) => ({
   fetchDynamicScheduleData: async () => {
     set({ loading: true, error: null });
     try {
-      const response = await axios.get('http://172.18.7.89:8008/api/v1/rescheduling/reschedule-actual-planned-combined');
+      const response = await axios.get('http://172.18.100.67:9827/api/v1/dynamic-schedule/planned-vs-reschedule');
+      
+      // Debug: Log the raw API response
+      console.log('=== RAW API RESPONSE ===');
+      console.log('Full response data:', response.data);
+      console.log('Production logs from API:', response.data.production_logs);
+      console.log('Production logs count from API:', response.data.production_logs?.length || 0);
+      console.log('=== END RAW API RESPONSE ===');
+      
       set({ 
         scheduleData: response.data,
         loading: false,
@@ -56,7 +64,7 @@ const useDynamicStore = create((set) => ({
   //     const token = useAuthStore.getState().token;
   //     set({ isLoadingOrders: true });
 
-  //     const response = await fetch('http://172.18.7.89:8008/planning/all_orders', {
+  //     const response = await fetch('http://172.18.100.67:9827/planning/all_orders', {
   //       headers: {
   //         'Authorization': `Bearer ${token}`,
   //         'Accept': 'application/json'

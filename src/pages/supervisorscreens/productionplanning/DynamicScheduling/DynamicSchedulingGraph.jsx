@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Row, Col, Select, DatePicker, Button, Tooltip, message, Spin, Alert } from 'antd';
+import { Card, Row, Col, Select, DatePicker, Button, Tooltip, message, Spin, Alert, Modal } from 'antd';
 import { Timeline } from "vis-timeline/esnext";
 import { DataSet } from "vis-data/esnext";
 import "vis-timeline/dist/vis-timeline-graph2d.css";
 import {
   ZoomInOutlined, ZoomOutOutlined, FullscreenOutlined,
-  InfoCircleOutlined, SyncOutlined, LeftOutlined, RightOutlined
+  InfoCircleOutlined, SyncOutlined, LeftOutlined, RightOutlined, ReloadOutlined
 } from '@ant-design/icons';
 import moment from 'moment';
 import axios from 'axios';
@@ -120,6 +120,8 @@ const DynamicSchedulingGraph = () => {
   const [productionOrders, setProductionOrders] = useState([]);
   const [components, setComponents] = useState([]);
   const [partDetails, setPartDetails] = useState([]);
+  const [updateLoading, setUpdateLoading] = useState(false);
+  const [updateModalVisible, setUpdateModalVisible] = useState(false);
 
   // Get store values and functions
   const { scheduleData, loading, error, fetchDynamicScheduleData, pdcData, fetchPDCData } = useDynamicStore();
@@ -127,7 +129,7 @@ const DynamicSchedulingGraph = () => {
   // Add new function to fetch part details
   const fetchPartDetails = async () => {
     try {
-      const response = await axios.get('http://172.18.7.89:8008/api/v1/planning/all_orders');
+      const response = await axios.get('http://172.18.100.67:9827/api/v1/planning/all_orders');
       setPartDetails(response.data);
     } catch (err) {
       console.error('Error fetching part details:', err);
@@ -182,9 +184,30 @@ const DynamicSchedulingGraph = () => {
 
   // Initialize timeline when container is ready
   useEffect(() => {
-    if (!timelineContainerRef || !scheduleData) return;
+    console.log('=== TIMELINE useEffect TRIGGERED ===');
+    console.log('timelineContainerRef:', !!timelineContainerRef);
+    console.log('scheduleData:', !!scheduleData);
+    console.log('scheduleData.work_centers:', !!scheduleData?.work_centers);
+    console.log('=== END TIMELINE useEffect TRIGGER ===');
+    
+    if (!timelineContainerRef || !scheduleData || !scheduleData.work_centers) return;
+
+    console.log('Full schedule data structure:', scheduleData);
+    console.log('Available data keys:', Object.keys(scheduleData));
+    console.log('Work centers:', scheduleData.work_centers);
+    console.log('Production logs sample:', scheduleData.production_logs?.slice(0, 3));
+    console.log('Scheduled operations sample:', scheduleData.scheduled_operations?.slice(0, 3));
+    console.log('Reschedule sample:', scheduleData.reschedule?.slice(0, 3));
 
     const container = timelineContainerRef;
+    
+    // Clear any existing content in the container
+    console.log('=== TIMELINE CONTAINER DEBUG ===');
+    console.log('Container before clearing:', container.innerHTML);
+    container.innerHTML = '';
+    console.log('Container after clearing:', container.innerHTML);
+    console.log('=== END TIMELINE CONTAINER DEBUG ===');
+    
     container.style.height = '690px';
     container.style.backgroundColor = '#fff';
     container.style.padding = '20px';
@@ -194,11 +217,20 @@ const DynamicSchedulingGraph = () => {
     // Create items for planned, actual, and rescheduled operations
     const items = new DataSet();
     const groups = new DataSet();
+    
+    // Clear any existing timeline data to prevent duplicates
+    if (timelineRef && typeof timelineRef.destroy === 'function') {
+      try {
+        timelineRef.destroy();
+      } catch (error) {
+        console.warn('Error destroying timeline:', error);
+      }
+    }
 
     // Create a mapping of machine IDs to their full names and vice versa
     const machineMapping = {};
     const machineNameToId = {};
-    scheduleData.work_centers.forEach(wc => {
+    scheduleData.work_centers?.forEach(wc => {
       // Only process work centres that are schedulable
       if (wc.is_schedulable) {
         wc.machines
@@ -210,6 +242,9 @@ const DynamicSchedulingGraph = () => {
           });
       }
     });
+    
+    console.log('Machine mapping:', machineMapping);
+    console.log('Machine name to ID mapping:', machineNameToId);
 
     // Update the groups creation logic to handle multiple selected machines and production orders
     scheduleData.work_centers.forEach(wc => {
@@ -224,27 +259,41 @@ const DynamicSchedulingGraph = () => {
             if (!selectedComponent?.length && !selectedProductionOrder?.length) return true;
 
             // Check scheduled operations
-            const hasScheduledOps = scheduleData.scheduled_operations.some(op => {
+            const hasScheduledOps = scheduleData.scheduled_operations?.some(op => {
               const matchesMachine = op.machine === `${wc.work_center_code}-${machine.name}`;
               const matchesPart = !selectedComponent?.length || selectedComponent.includes(op.component);
               const matchesPO = !selectedProductionOrder?.length || selectedProductionOrder.includes(op.production_order);
               return matchesMachine && matchesPart && matchesPO;
-            });
+            }) || false;
 
             // Check production logs
-            const hasActualOps = scheduleData.production_logs.some(log => {
+            const hasActualOps = scheduleData.production_logs?.some(log => {
               const matchesMachine = log.machine_name === `${wc.work_center_code}-${machine.name}`;
               const matchesPart = !selectedComponent?.length || selectedComponent.includes(log.part_number);
               const matchesPO = !selectedProductionOrder?.length || selectedProductionOrder.includes(log.production_order);
+              console.log(`Checking production log for machine ${wc.work_center_code}-${machine.name}:`, {
+                logMachineName: log.machine_name,
+                matchesMachine,
+                matchesPart,
+                matchesPO,
+                log
+              });
               return matchesMachine && matchesPart && matchesPO;
-            });
+            }) || false;
 
             // Check rescheduled operations
-            const hasRescheduledOps = scheduleData.reschedule.some(reschedule => {
+            const hasRescheduledOps = scheduleData.reschedule?.some(reschedule => {
               const matchesMachine = reschedule.machine_id.toString() === machine.id.toString();
               const matchesPart = !selectedComponent?.length || selectedComponent.includes(reschedule.part_number);
               const matchesPO = !selectedProductionOrder?.length || selectedProductionOrder.includes(reschedule.production_order);
               return matchesMachine && matchesPart && matchesPO;
+            }) || false;
+
+            console.log(`Machine ${wc.work_center_code}-${machine.name} operations check:`, {
+              hasScheduledOps,
+              hasActualOps,
+              hasRescheduledOps,
+              total: hasScheduledOps || hasActualOps || hasRescheduledOps
             });
 
             return hasScheduledOps || hasActualOps || hasRescheduledOps;
@@ -390,40 +439,97 @@ const DynamicSchedulingGraph = () => {
       }
     });
 
-    // Add production logs (Actual) with filters
-    scheduleData.production_logs.forEach((log, index) => {
-      if (filterOperation(log, 'actual')) {
-        // Find the machine ID for this operation
-        const machineId = Object.entries(machineNameToId).find(([key]) => key.includes(log.machine_name))?.[1];
-        if (machineId) {
-          const machineFullName = machineMapping[machineId];
-          const colors = generateColors(log.production_order);
-          
-          items.add({
-            id: `actual-${index}`,
-            group: `${machineFullName}-actual`,
-            start: new Date(log.start_time),
-            end: new Date(log.end_time),
-            content: '',
-            className: 'actual-bar',
-            style: `background-color: ${colors.actual} !important; border-color: #e0e0e0 !important;`,
-            title: `
-              <div>
-                <strong>Actual Production</strong><br/>
-                Part Number: ${log.part_number}<br/>
-                Production Order: ${log.production_order}<br/>
-                Operation: ${log.operation_description}<br/>
-                Completed: ${log.quantity_completed}<br/>
-                Rejected: ${log.quantity_rejected}<br/>
-                Notes: ${log.notes}<br/>
-                Start: ${moment(log.start_time).format('DD/MM/YYYY HH:mm')}<br/>
-                End: ${moment(log.end_time).format('DD/MM/YYYY HH:mm')}
-              </div>
-            `
-          });
+    // Add production logs (Actual) with filters - Clean processing
+    console.log('=== PRODUCTION LOGS DEBUG START ===');
+    console.log('Production logs data:', scheduleData.production_logs);
+    console.log('Production logs count:', scheduleData.production_logs?.length || 0);
+    
+    // Track processed logs to prevent duplicates
+    const processedLogIds = new Set();
+    const addedLogIds = new Set();
+    
+    // Process each production log exactly once
+    if (scheduleData.production_logs && Array.isArray(scheduleData.production_logs)) {
+      scheduleData.production_logs.forEach((log, index) => {
+        console.log(`=== Processing production log ${index} ===`);
+        console.log('Log data:', {
+          id: log.id,
+          start_time: log.start_time,
+          end_time: log.end_time,
+          quantity_completed: log.quantity_completed,
+          machine_name: log.machine_name,
+          part_number: log.part_number,
+          production_order: log.production_order
+        });
+        
+        // Check if this log has already been processed
+        const logId = log.id || index;
+        if (processedLogIds.has(logId)) {
+          console.log(`❌ SKIPPING duplicate log ${logId}`);
+          return;
         }
-      }
-    });
+        processedLogIds.add(logId);
+        
+        // Apply filters
+        if (filterOperation(log, 'actual')) {
+          console.log(`✅ Production log ${index} passed filter`);
+          
+          // Find the machine ID for this operation
+          const machineId = Object.entries(machineNameToId).find(([key]) => key.includes(log.machine_name))?.[1];
+          console.log(`Machine ID for log ${index}:`, machineId, 'Machine name:', log.machine_name);
+          
+          if (machineId) {
+            const machineFullName = machineMapping[machineId];
+            const colors = generateColors(log.production_order);
+            
+            // Create unique ID using log.id to prevent duplicates
+            const uniqueId = `actual-${logId}`;
+            
+            // Double check for duplicate IDs
+            if (addedLogIds.has(uniqueId)) {
+              console.log(`❌ DUPLICATE ID DETECTED: ${uniqueId}`);
+              return;
+            }
+            addedLogIds.add(uniqueId);
+            
+            console.log(`✅ Adding production log ${index} to timeline with ID: ${uniqueId}`);
+            
+            items.add({
+              id: uniqueId,
+              group: `${machineFullName}-actual`,
+              start: new Date(log.start_time),
+              end: new Date(log.end_time),
+              content: '',
+              className: 'actual-bar',
+              style: `background-color: ${colors.actual} !important; border-color: #e0e0e0 !important;`,
+              title: `
+                <div>
+                  <strong>Actual Production</strong><br/>
+                  Part Number: ${log.part_number}<br/>
+                  Production Order: ${log.production_order}<br/>
+                  Operation: ${log.operation_description}<br/>
+                  Completed: ${log.quantity_completed}<br/>
+                  Rejected: ${log.quantity_rejected}<br/>
+                  Notes: ${log.notes}<br/>
+                  Start: ${moment(log.start_time).format('DD/MM/YYYY HH:mm')}<br/>
+                  End: ${moment(log.end_time).format('DD/MM/YYYY HH:mm')}
+                </div>
+              `
+            });
+          } else {
+            console.log(`❌ No machine ID found for production log ${index}`);
+          }
+        } else {
+          console.log(`❌ Production log ${index} failed filter`);
+        }
+      });
+    }
+    
+    console.log(`=== PRODUCTION LOGS DEBUG END ===`);
+    console.log(`Total production logs processed: ${processedLogIds.size}`);
+    console.log(`Total unique IDs added: ${addedLogIds.size}`);
+    console.log(`Total items in timeline so far: ${items.length}`);
+    console.log('Added log IDs:', Array.from(addedLogIds));
 
     // Add rescheduled operations with filters
     scheduleData.reschedule.forEach((reschedule, index) => {
@@ -450,7 +556,7 @@ const DynamicSchedulingGraph = () => {
               <strong>Rescheduled Operation</strong><br/>
               Part Number: ${reschedule.part_number}<br/>
               Production Order: ${reschedule.production_order}<br/>
-              Version: ${reschedule.new_version} (from ${reschedule.old_version})<br/>
+              <!-- Version: ${reschedule.new_version} (from ${reschedule.old_version})<br/> -->
               Completed Qty: ${reschedule.completed_qty}<br/>
               Remaining Qty: ${reschedule.remaining_qty}<br/>
               Raw Material: ${reschedule.raw_material_status}<br/>
@@ -463,6 +569,44 @@ const DynamicSchedulingGraph = () => {
         });
       }
     });
+
+    // Final summary of timeline items
+    console.log(`Final timeline items count: ${items.length}`);
+    console.log(`Final groups count: ${groups.length}`);
+    
+    // Debug: Check for duplicate IDs in timeline items
+    const timelineItems = items.get();
+    const itemIds = timelineItems.map(item => item.id);
+    const duplicateIds = itemIds.filter((id, index) => itemIds.indexOf(id) !== index);
+    
+    if (duplicateIds.length > 0) {
+      console.log('❌ DUPLICATE ITEM IDs FOUND:', duplicateIds);
+    } else {
+      console.log('✅ No duplicate item IDs found');
+    }
+    
+    // Debug: Count actual production log items specifically
+    const actualItems = timelineItems.filter(item => item.id.startsWith('actual-'));
+    console.log(`Actual production log items count: ${actualItems.length}`);
+    console.log('Actual production log item IDs:', actualItems.map(item => item.id));
+    
+    // Debug: Check for items with same time ranges that might appear as duplicates
+    actualItems.forEach((item, index) => {
+      console.log(`Actual item ${index}:`, {
+        id: item.id,
+        start: item.start,
+        end: item.end,
+        group: item.group,
+        className: item.className
+      });
+    });
+    
+    console.log('Timeline items summary:', timelineItems.map(item => ({
+      id: item.id,
+      group: item.group,
+      start: item.start,
+      end: item.end
+    })));
 
     // Get time range based on view type and date range
     const timeRange = getTimeRange(viewType, dateRange);
@@ -519,7 +663,25 @@ const DynamicSchedulingGraph = () => {
     );
 
 // ... (rest of the code remains the same)
-    setTimelineRef(timeline);
+    if (timeline && typeof timeline.destroy === 'function') {
+      setTimelineRef(timeline);
+      
+      // Debug: Check timeline items after creation
+      setTimeout(() => {
+        const timelineItemsAfterCreation = timeline.itemsData.get();
+        const actualItemsAfterCreation = timelineItemsAfterCreation.filter(item => item.id.startsWith('actual-'));
+        console.log('=== TIMELINE AFTER CREATION ===');
+        console.log(`Timeline items count after creation: ${timelineItemsAfterCreation.length}`);
+        console.log(`Actual production log items after creation: ${actualItemsAfterCreation.length}`);
+        console.log('Actual items after creation:', actualItemsAfterCreation.map(item => ({
+          id: item.id,
+          start: item.start,
+          end: item.end,
+          group: item.group
+        })));
+        console.log('=== END TIMELINE AFTER CREATION ===');
+      }, 100);
+    }
 
     // Add custom styles for the bars and timeline
     const style = document.createElement('style');
@@ -594,108 +756,159 @@ const DynamicSchedulingGraph = () => {
     document.head.appendChild(style);
 
     return () => {
-      timeline.destroy();
-      document.head.removeChild(style);
+      try {
+        if (timeline && typeof timeline.destroy === 'function') {
+          timeline.destroy();
+        }
+      } catch (error) {
+        console.warn('Error destroying timeline in cleanup:', error);
+      }
+      
+      try {
+        if (style && style.parentNode) {
+          document.head.removeChild(style);
+        }
+      } catch (error) {
+        console.warn('Error removing style element:', error);
+      }
     };
   }, [timelineContainerRef, scheduleData, viewType, dateRange, selectedProductionOrder, selectedComponent, selectedMachine]);
 
   const handleViewTypeChange = (newViewType) => {
     setViewType(newViewType);
-    if (timelineRef) {
-      const timeRange = getTimeRange(newViewType, dateRange);
-      timelineRef.setWindow(timeRange.start, timeRange.end, { animation: true });
-      
-      // Update time axis
-      timelineRef.setOptions({
-        timeAxis: { 
-          scale: getTimeAxisScale(newViewType),
-          step: getTimeAxisStep(newViewType)
-        }
-      });
+    if (timelineRef && typeof timelineRef.setWindow === 'function') {
+      try {
+        const timeRange = getTimeRange(newViewType, dateRange);
+        timelineRef.setWindow(timeRange.start, timeRange.end, { animation: true });
+        
+        // Update time axis
+        timelineRef.setOptions({
+          timeAxis: { 
+            scale: getTimeAxisScale(newViewType),
+            step: getTimeAxisStep(newViewType)
+          }
+        });
+      } catch (error) {
+        console.warn('Error updating timeline view type:', error);
+      }
     }
   };
 
   const handleTimelineNavigation = (direction) => {
-    if (!timelineRef) return;
-    const window = timelineRef.getWindow();
+    if (!timelineRef || typeof timelineRef.getWindow !== 'function') return;
+    
+    try {
+      const window = timelineRef.getWindow();
 
-    // Handle 'today' case separately
-    if (direction === 'today') {
-      const now = moment();
-      const currentWindow = timelineRef.getWindow();
-      const duration = moment.duration(moment(currentWindow.end).diff(moment(currentWindow.start)));
-      const halfDuration = duration.asMilliseconds() / 2;
-      
+      // Handle 'today' case separately
+      if (direction === 'today') {
+        const now = moment();
+        const currentWindow = timelineRef.getWindow();
+        const duration = moment.duration(moment(currentWindow.end).diff(moment(currentWindow.start)));
+        const halfDuration = duration.asMilliseconds() / 2;
+        
+        timelineRef.setWindow(
+          moment(now).subtract(halfDuration, 'milliseconds').toDate(),
+          moment(now).add(halfDuration, 'milliseconds').toDate(),
+          { animation: { duration: 500, easingFunction: 'easeInOutQuad' } }
+        );
+        return;
+      }
+
+      // Move window based on view type
+      const start = moment(window.start);
+      const end = moment(window.end);
+      let newStart, newEnd;
+
+      switch (viewType) {
+        case 'year':
+          if (direction === 'left') {
+            newStart = start.clone().subtract(1, 'year');
+            newEnd = end.clone().subtract(1, 'year');
+          } else {
+            newStart = start.clone().add(1, 'year');
+            newEnd = end.clone().add(1, 'year');
+          }
+          break;
+        case 'month':
+          if (direction === 'left') {
+            newStart = start.clone().subtract(1, 'month');
+            newEnd = end.clone().subtract(1, 'month');
+          } else {
+            newStart = start.clone().add(1, 'month');
+            newEnd = end.clone().add(1, 'month');
+          }
+          break;
+        case 'week':
+          if (direction === 'left') {
+            newStart = start.clone().subtract(1, 'week');
+            newEnd = end.clone().subtract(1, 'week');
+          } else {
+            newStart = start.clone().add(1, 'week');
+            newEnd = end.clone().add(1, 'week');
+          }
+          break;
+        case 'day':
+          if (direction === 'left') {
+            newStart = start.clone().subtract(1, 'day');
+            newEnd = end.clone().subtract(1, 'day');
+          } else {
+            newStart = start.clone().add(1, 'day');
+            newEnd = end.clone().add(1, 'day');
+          }
+          break;
+        default:
+          if (direction === 'left') {
+            newStart = start.clone().subtract(1, 'day');
+            newEnd = end.clone().subtract(1, 'day');
+          } else {
+            newStart = start.clone().add(1, 'day');
+            newEnd = end.clone().add(1, 'day');
+          }
+      }
+
       timelineRef.setWindow(
-        moment(now).subtract(halfDuration, 'milliseconds').toDate(),
-        moment(now).add(halfDuration, 'milliseconds').toDate(),
+        newStart.toDate(),
+        newEnd.toDate(),
         { animation: { duration: 500, easingFunction: 'easeInOutQuad' } }
       );
-      return;
+    } catch (error) {
+      console.warn('Error in timeline navigation:', error);
     }
-
-    // Move window based on view type
-    const start = moment(window.start);
-    const end = moment(window.end);
-    let newStart, newEnd;
-
-    switch (viewType) {
-      case 'year':
-        if (direction === 'left') {
-          newStart = start.clone().subtract(1, 'year');
-          newEnd = end.clone().subtract(1, 'year');
-        } else {
-          newStart = start.clone().add(1, 'year');
-          newEnd = end.clone().add(1, 'year');
-        }
-        break;
-      case 'month':
-        if (direction === 'left') {
-          newStart = start.clone().subtract(1, 'month');
-          newEnd = end.clone().subtract(1, 'month');
-        } else {
-          newStart = start.clone().add(1, 'month');
-          newEnd = end.clone().add(1, 'month');
-        }
-        break;
-      case 'week':
-        if (direction === 'left') {
-          newStart = start.clone().subtract(1, 'week');
-          newEnd = end.clone().subtract(1, 'week');
-        } else {
-          newStart = start.clone().add(1, 'week');
-          newEnd = end.clone().add(1, 'week');
-        }
-        break;
-      case 'day':
-        if (direction === 'left') {
-          newStart = start.clone().subtract(1, 'day');
-          newEnd = end.clone().subtract(1, 'day');
-        } else {
-          newStart = start.clone().add(1, 'day');
-          newEnd = end.clone().add(1, 'day');
-        }
-        break;
-      default:
-        if (direction === 'left') {
-          newStart = start.clone().subtract(1, 'day');
-          newEnd = end.clone().subtract(1, 'day');
-        } else {
-          newStart = start.clone().add(1, 'day');
-          newEnd = end.clone().add(1, 'day');
-        }
-    }
-
-    timelineRef.setWindow(
-      newStart.toDate(),
-      newEnd.toDate(),
-      { animation: { duration: 500, easingFunction: 'easeInOutQuad' } }
-    );
   };
 
   const handleRefresh = () => {
     setDateRange(null);
     fetchScheduleData();
+  };
+
+  const handleUpdate = () => {
+    setUpdateModalVisible(true);
+  };
+
+  const confirmUpdate = async () => {
+    setUpdateLoading(true);
+    setUpdateModalVisible(false);
+    
+    try {
+      // Call POST API to update dynamic schedule
+      await axios.post('http://172.18.100.67:9827/api/v1/dynamic-schedule/planned-vs-reschedule');
+      
+      message.success('Dynamic schedule updated successfully');
+      
+      // Refresh data after successful update
+      await fetchScheduleData();
+      
+    } catch (error) {
+      console.error('Error updating dynamic schedule:', error);
+      message.error('Failed to update dynamic schedule');
+    } finally {
+      setUpdateLoading(false);
+    }
+  };
+
+  const cancelUpdate = () => {
+    setUpdateModalVisible(false);
   };
 
   const handleProductionOrderChange = (value) => {
@@ -856,6 +1069,15 @@ const DynamicSchedulingGraph = () => {
           >
             Refresh
           </Button>
+
+          <Button 
+            type="default"
+            icon={<ReloadOutlined />}
+            onClick={handleUpdate}
+            loading={updateLoading}
+          >
+            Update
+          </Button>
         </div>
       </div>
 
@@ -888,7 +1110,19 @@ const DynamicSchedulingGraph = () => {
         </div>
       </div>
 
-
+      {/* Update Confirmation Modal */}
+      <Modal
+        title="Update Dynamic Schedule"
+        open={updateModalVisible}
+        onOk={confirmUpdate}
+        onCancel={cancelUpdate}
+        okText="Yes, Update"
+        cancelText="Cancel"
+        confirmLoading={updateLoading}
+      >
+        <p>Do you want to update the dynamic schedule?</p>
+        <p>This will recalculate and refresh the schedule data.</p>
+      </Modal>
       
     </Card>
   );
